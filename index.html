@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>MINIPGUN - Final Hardcore</title>
+    <style>
+        body { margin: 0; background: #050505; color: #00d2d3; font-family: 'Segoe UI', sans-serif; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 100vh; }
+        canvas { border: 3px solid #00d2d3; box-shadow: 0 0 30px #00d2d3; background: #020202; cursor: crosshair; }
+        
+        /* UI Katmanı */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        .stat { position: absolute; background: rgba(0,0,0,0.8); padding: 10px 15px; border: 1px solid #00d2d3; border-radius: 5px; font-weight: bold; font-size: 14px; }
+        
+        /* Menü Katmanı - Tıklanabilir */
+        .overlay-menu { 
+            position: absolute; background: rgba(10, 10, 25, 0.98); padding: 30px; 
+            border-radius: 15px; border: 3px solid #00d2d3; text-align: center; 
+            z-index: 999; display: flex; flex-direction: column; align-items: center;
+            pointer-events: auto; /* Tıklamayı zorunlu kılar */
+        }
+        
+        button { 
+            background: rgba(0, 210, 211, 0.1); color: #00d2d3; border: 2px solid #00d2d3; 
+            padding: 12px 30px; font-size: 18px; cursor: pointer; margin: 10px; 
+            font-weight: bold; border-radius: 5px; transition: 0.2s;
+        }
+        button:hover { background: #00d2d3; color: #000; box-shadow: 0 0 15px #00d2d3; }
+        
+        /* Minecraft Boss Bar */
+        #boss-ui { 
+            position: absolute; top: 40px; left: 50%; transform: translateX(-50%); 
+            width: 500px; display: none; text-align: center; z-index: 20;
+        }
+        #boss-bar-bg { width: 100%; height: 18px; background: #222; border: 2px solid #333; margin-top: 5px; }
+        #boss-bar-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #ff00ff, #800080); transition: width 0.1s linear; }
+        #boss-name { color: #ff00ff; font-weight: bold; text-shadow: 1px 1px #000; font-size: 14px; }
+
+        #guide-btn { 
+            position: absolute; top: 20px; right: 20px; width: 45px; height: 45px; 
+            border-radius: 50%; border: 2px solid #f1c40f; color: #f1c40f; 
+            display: flex; align-items: center; justify-content: center; 
+            font-weight: bold; cursor: pointer; z-index: 1000; pointer-events: auto;
+            background: rgba(0,0,0,0.7);
+        }
+    </style>
+</head>
+<body>
+
+<div id="guide-btn" onclick="toggleGuide()">?</div>
+
+<div id="main-menu" class="overlay-menu">
+    <h1 style="font-size: 45px; margin: 0 0 10px 0;">MINIPGUN</h1>
+    <p style="color: #f1c40f; margin-bottom: 20px;">ZORLUK SEVİYESİ SEÇİN</p>
+    <button onclick="startGame(0.7, 10)">KOLAY</button>
+    <button onclick="startGame(1.0, 15)">ORTA</button>
+    <button onclick="startGame(1.5, 25)">ZOR</button>
+</div>
+
+<div id="boss-ui">
+    <div id="boss-name">ANCIENT BOSS</div>
+    <div id="boss-bar-bg"><div id="boss-bar-fill"></div></div>
+</div>
+
+<div id="guide-menu" class="overlay-menu" style="display:none;">
+    <h2 style="color: #f1c40f;">NASIL OYNANIR?</h2>
+    <p><b>W,A,S,D:</b> Hareket | <b>SOL TIK:</b> Ateş</p>
+    <p><b>SPACE:</b> DASH (Atılma) | <b>E:</b> DURAKLAT</p>
+    <p style="font-size: 13px; border-top: 1px solid #333; padding-top: 10px;">
+        Level 3-7-11-16'da silah evrimleşir.<br>Hasar koruması kapalıdır!
+    </p>
+    <button onclick="toggleGuide()">KAPAT</button>
+</div>
+
+<div id="ui-layer">
+    <div class="stat" style="top:20px; left:20px;">CAN: <span id="hp">100</span></div>
+    <div class="stat" style="top:20px; left:140px;">MERMİ: <span id="ammo">150</span></div>
+    <div class="stat" style="top:20px; left:275px;">LEVEL: <span id="lvl">1</span></div>
+    <div class="stat" style="top:20px; left:390px;">SKOR: <span id="kills">0</span>/<span id="target">10</span></div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+<audio id="bgMusic" loop src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-15.mp3"></audio>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = 1100; canvas.height = 700;
+
+    let player, enemies = [], bullets = [], drops = [], isRunning = false, isPaused = false;
+    let level = 1, currentKills = 0, targetKills = 10, diffMult = 1;
+    let keys = {}, dashCd = 0, lastAutoShoot = 0, lastLootTime = 0;
+    const bgMusic = document.getElementById("bgMusic");
+
+    function startGame(mult, target) {
+        document.getElementById("main-menu").style.display = "none";
+        diffMult = mult; targetKills = target;
+        player = { x: 550, y: 350, r: 18, hp: 100, ammo: 150, speed: 4.5, angle: 0, dashT: 0 };
+        enemies = []; bullets = []; drops = []; level = 1; currentKills = 0;
+        isRunning = true; isPaused = false; lastLootTime = Date.now();
+        bgMusic.volume = 0.2; bgMusic.play().catch(()=>{});
+        spawnLevel();
+        requestAnimationFrame(loop);
+    }
+
+    function toggleGuide() {
+        if(!isRunning) return;
+        isPaused = !isPaused;
+        document.getElementById("guide-menu").style.display = isPaused ? "flex" : "none";
+    }
+
+    function spawnEnemy(isBoss = false) {
+        const side = Math.random() < 0.5;
+        const x = side ? -80 : canvas.width + 80;
+        const y = Math.random() * canvas.height;
+        let en = { 
+            x, y, 
+            r: isBoss ? 65 : 16, 
+            hp: (isBoss ? 1200 : 45 + level*10) * diffMult, 
+            speed: isBoss ? 1.1 : 1.3 + (level * 0.08), 
+            isBoss 
+        };
+        if(isBoss) { 
+            en.maxHp = en.hp; 
+            document.getElementById("boss-ui").style.display = "block";
+            document.getElementById("boss-bar-fill").style.width = "100%";
+        }
+        enemies.push(en);
+    }
+
+    function spawnLevel() {
+        if(level % 5 === 0) { spawnEnemy(true); targetKills = 1; }
+        else {
+            document.getElementById("boss-ui").style.display = "none";
+            targetKills = 10 + (level * 2);
+            for(let i=0; i<6+level; i++) spawnEnemy();
+        }
+    }
+
+    function shoot() {
+        if(player.ammo <= 0) return;
+        let count = (level >= 11) ? 3 : (level >= 7 ? 2 : 1);
+        for(let i=0; i<count; i++) {
+            let offset = (i - (count-1)/2) * 0.2;
+            bullets.push({ 
+                x: player.x, y: player.y, angle: player.angle + offset, 
+                speed: level >= 16 ? 28 : 20, r: 5, dmg: 35 + (level*2) 
+            });
+        }
+        player.ammo -= count;
+    }
+
+    window.addEventListener('keydown', e => {
+        keys[e.code] = true;
+        if(e.code === 'Space' && dashCd <= 0 && isRunning && !isPaused) { player.dashT = 12; dashCd = 70; }
+        if(e.code === 'KeyE' && isRunning) toggleGuide();
+    });
+    window.addEventListener('keyup', e => keys[e.code] = false);
+    canvas.addEventListener('mousedown', () => { if(isRunning && !isPaused) shoot(); });
+
+    function update() {
+        if(!isRunning || isPaused) return;
+        if(player.hp <= 0) { alert("OYUN BİTTİ!"); location.reload(); return; }
+
+        let currentSpeed = player.dashT > 0 ? 15 : 4.5;
+        if(player.dashT > 0) player.dashT--;
+        if(dashCd > 0) dashCd--;
+
+        if(keys['KeyW'] && player.y > player.r) player.y -= currentSpeed;
+        if(keys['KeyS'] && player.y < canvas.height - player.r) player.y += currentSpeed;
+        if(keys['KeyA'] && player.x > player.r) player.x -= currentSpeed;
+        if(keys['KeyD'] && player.x < canvas.width - player.r) player.x += currentSpeed;
+
+        canvas.onmousemove = e => {
+            let r = canvas.getBoundingClientRect();
+            player.angle = Math.atan2(e.clientY - r.top - player.y, e.clientX - r.left - player.x);
+        };
+
+        if(level >= 3 && Date.now() - lastAutoShoot > (level >= 16 ? 90 : 250)) {
+            shoot(); lastAutoShoot = Date.now();
+        }
+
+        // Mermi İşlemleri
+        for(let i=bullets.length-1; i>=0; i--) {
+            let b = bullets[i]; b.x += Math.cos(b.angle)*b.speed; b.y += Math.sin(b.angle)*b.speed;
+            if(b.x<0 || b.x>canvas.width || b.y<0 || b.y>canvas.height) { bullets.splice(i,1); continue; }
+            
+            for(let j=enemies.length-1; j>=0; j--) {
+                let en = enemies[j];
+                if(Math.hypot(b.x-en.x, b.y-en.y) < en.r + b.r) {
+                    en.hp -= b.dmg; bullets.splice(i,1);
+                    if(en.isBoss) {
+                        let pct = Math.max(0, (en.hp / en.maxHp) * 100);
+                        document.getElementById("boss-bar-fill").style.width = pct + "%";
+                    }
+                    if(en.hp <= 0) {
+                        currentKills++;
+                        if(en.isBoss) { level++; currentKills=0; spawnLevel(); }
+                        else if(currentKills >= targetKills) { level++; currentKills=0; spawnLevel(); }
+                        else spawnEnemy();
+                        enemies.splice(j,1);
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Düşman Takibi & Hasar
+        enemies.forEach(en => {
+            let d = Math.hypot(player.x - en.x, player.y - en.y);
+            en.x += (player.x - en.x)/d * en.speed; 
+            en.y += (player.y - en.y)/d * en.speed;
+            if(d < player.r + en.r) {
+                player.hp -= en.isBoss ? 0.8 : 0.35; // KORUMA YOK
+            }
+        });
+
+        // Loot Sistemi
+        if(Date.now() - lastLootTime > 8000) {
+            drops.push({x: 50+Math.random()*(canvas.width-100), y: 50+Math.random()*(canvas.height-100), type: Math.random()<0.4?'hp':'ammo'});
+            lastLootTime = Date.now();
+        }
+        for(let i=drops.length-1; i>=0; i--) {
+            let d = drops[i];
+            if(Math.hypot(player.x-d.x, player.y-d.y) < player.r+20) {
+                if(d.type==='hp') player.hp = Math.min(100, player.hp+25);
+                else player.ammo += 60;
+                drops.splice(i,1);
+            }
+        }
+
+        // Arayüz
+        document.getElementById("hp").innerText = Math.max(0, Math.floor(player.hp));
+        document.getElementById("ammo").innerText = player.ammo;
+        document.getElementById("lvl").innerText = level;
+        document.getElementById("kills").innerText = currentKills;
+        document.getElementById("target").innerText = (level%5===0) ? "BOSS" : targetKills;
+    }
+
+    function draw() {
+        ctx.clearRect(0,0,canvas.width, canvas.height);
+        if(!isRunning) return;
+        
+        drops.forEach(d => { 
+            ctx.fillStyle = d.type==='hp'?'#00fbff':'#f1c40f'; 
+            ctx.shadowBlur = 10; ctx.shadowColor = ctx.fillStyle;
+            ctx.fillRect(d.x-12, d.y-12, 24, 24); 
+            ctx.shadowBlur = 0;
+        });
+        
+        ctx.save(); ctx.translate(player.x, player.y); ctx.rotate(player.angle);
+        ctx.fillStyle = "#00d2d3"; ctx.beginPath(); ctx.arc(0,0,player.r,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.fillRect(15,-5,25,10); ctx.restore();
+        
+        enemies.forEach(en => { 
+            ctx.fillStyle = en.isBoss ? "#ff00ff" : "#ff4757"; 
+            if(en.isBoss) { ctx.shadowBlur = 15; ctx.shadowColor = "#ff00ff"; }
+            ctx.beginPath(); ctx.arc(en.x, en.y, en.r, 0, Math.PI*2); ctx.fill(); 
+            ctx.shadowBlur = 0;
+        });
+        
+        ctx.fillStyle = level >= 16 ? "#00fbff" : "#fff";
+        bullets.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI*2); ctx.fill(); });
+    }
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+</script>
+</body>
+</html>
